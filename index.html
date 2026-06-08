@@ -1,0 +1,930 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>Meteor Escape</title>
+<style>
+  /* ── Reset & Base ── */
+  *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    background: #000;
+    overflow: hidden;
+    font-family: 'Courier New', monospace;
+    user-select: none;
+    -webkit-user-select: none;
+    touch-action: none;
+  }
+
+  /* ── Canvas ── */
+  #gameCanvas {
+    display: block;
+    margin: 0 auto;
+    image-rendering: pixelated;
+  }
+
+  /* ── HUD Overlay ── */
+  #hud {
+    position: fixed;
+    top: 0; left: 0; right: 0;
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    padding: 16px 20px;
+    pointer-events: none;
+    z-index: 10;
+  }
+
+  .hud-box {
+    background: rgba(0, 0, 0, 0.55);
+    border: 1px solid rgba(100, 220, 255, 0.3);
+    border-radius: 8px;
+    padding: 8px 16px;
+    text-align: center;
+    backdrop-filter: blur(4px);
+  }
+
+  .hud-label {
+    font-size: 10px;
+    letter-spacing: 2px;
+    text-transform: uppercase;
+    color: rgba(100, 220, 255, 0.6);
+  }
+
+  .hud-value {
+    font-size: 22px;
+    font-weight: bold;
+    color: #fff;
+    text-shadow: 0 0 12px rgba(100, 220, 255, 0.9);
+    line-height: 1.2;
+  }
+
+  /* ── Game Over Screen ── */
+  #gameOver {
+    position: fixed;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    background: radial-gradient(ellipse at center, rgba(255,60,60,0.15) 0%, rgba(0,0,0,0.92) 70%);
+    z-index: 20;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.6s ease;
+  }
+
+  #gameOver.visible {
+    opacity: 1;
+    pointer-events: all;
+  }
+
+  .go-title {
+    font-size: clamp(40px, 10vw, 80px);
+    font-weight: bold;
+    color: #ff4444;
+    text-shadow: 0 0 30px #ff0000, 0 0 60px #ff000066;
+    letter-spacing: 6px;
+    animation: flicker 1.5s infinite alternate;
+    margin-bottom: 8px;
+  }
+
+  @keyframes flicker {
+    0%   { opacity: 1; text-shadow: 0 0 30px #ff0000, 0 0 60px #ff000066; }
+    85%  { opacity: 1; text-shadow: 0 0 30px #ff0000, 0 0 60px #ff000066; }
+    90%  { opacity: 0.6; text-shadow: none; }
+    100% { opacity: 1; text-shadow: 0 0 40px #ff0000, 0 0 80px #ff000066; }
+  }
+
+  .go-subtitle { color: rgba(255,255,255,0.5); font-size: 13px; letter-spacing: 3px; margin-bottom: 40px; }
+
+  .go-stats {
+    display: flex;
+    gap: 32px;
+    margin-bottom: 48px;
+  }
+
+  .go-stat {
+    text-align: center;
+    background: rgba(255,255,255,0.04);
+    border: 1px solid rgba(255,255,255,0.1);
+    border-radius: 10px;
+    padding: 16px 28px;
+  }
+
+  .go-stat-label { font-size: 10px; letter-spacing: 2px; color: rgba(255,255,255,0.4); margin-bottom: 4px; }
+  .go-stat-value { font-size: 32px; color: #fff; text-shadow: 0 0 20px rgba(100,220,255,0.8); }
+
+  #btnRestart {
+    background: transparent;
+    border: 2px solid #64dcff;
+    color: #64dcff;
+    font-family: 'Courier New', monospace;
+    font-size: 16px;
+    letter-spacing: 4px;
+    text-transform: uppercase;
+    padding: 14px 40px;
+    border-radius: 6px;
+    cursor: pointer;
+    text-shadow: 0 0 10px #64dcff;
+    box-shadow: 0 0 20px rgba(100,220,255,0.2), inset 0 0 20px rgba(100,220,255,0.05);
+    transition: all 0.2s;
+  }
+
+  #btnRestart:hover, #btnRestart:active {
+    background: rgba(100,220,255,0.1);
+    box-shadow: 0 0 40px rgba(100,220,255,0.5), inset 0 0 30px rgba(100,220,255,0.1);
+    transform: scale(1.04);
+  }
+
+  /* ── Start Screen ── */
+  #startScreen {
+    position: fixed;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    background: rgba(0,0,0,0.88);
+    z-index: 20;
+    transition: opacity 0.5s ease;
+  }
+
+  #startScreen.hidden { opacity: 0; pointer-events: none; }
+
+  .start-title {
+    font-size: clamp(36px, 9vw, 72px);
+    font-weight: bold;
+    color: #64dcff;
+    text-shadow: 0 0 30px #64dcff, 0 0 60px rgba(100,220,255,0.5);
+    letter-spacing: 4px;
+    margin-bottom: 6px;
+  }
+
+  .start-sub { color: rgba(255,255,255,0.4); font-size: 13px; letter-spacing: 3px; margin-bottom: 48px; }
+
+  .controls-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px 24px;
+    margin-bottom: 48px;
+    color: rgba(255,255,255,0.5);
+    font-size: 13px;
+  }
+
+  .ctrl-key {
+    display: inline-block;
+    background: rgba(255,255,255,0.08);
+    border: 1px solid rgba(255,255,255,0.2);
+    border-radius: 4px;
+    padding: 2px 8px;
+    font-size: 12px;
+    margin-right: 4px;
+    color: #fff;
+  }
+
+  #btnStart {
+    background: transparent;
+    border: 2px solid #64dcff;
+    color: #64dcff;
+    font-family: 'Courier New', monospace;
+    font-size: 16px;
+    letter-spacing: 4px;
+    text-transform: uppercase;
+    padding: 14px 40px;
+    border-radius: 6px;
+    cursor: pointer;
+    text-shadow: 0 0 10px #64dcff;
+    box-shadow: 0 0 20px rgba(100,220,255,0.2);
+    animation: pulse-btn 2s infinite;
+    transition: all 0.2s;
+  }
+
+  @keyframes pulse-btn {
+    0%, 100% { box-shadow: 0 0 20px rgba(100,220,255,0.2); }
+    50%       { box-shadow: 0 0 40px rgba(100,220,255,0.5); }
+  }
+
+  #btnStart:hover, #btnStart:active {
+    background: rgba(100,220,255,0.1);
+    transform: scale(1.04);
+  }
+
+  /* ── Mobile touch controls ── */
+  #touchControls {
+    position: fixed;
+    bottom: 24px;
+    left: 0; right: 0;
+    display: none;
+    justify-content: space-between;
+    padding: 0 24px;
+    z-index: 10;
+    pointer-events: none;
+  }
+
+  @media (pointer: coarse) {
+    #touchControls { display: flex; }
+  }
+
+  .touch-btn {
+    width: 72px;
+    height: 72px;
+    background: rgba(100,220,255,0.1);
+    border: 2px solid rgba(100,220,255,0.4);
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 28px;
+    color: rgba(100,220,255,0.8);
+    pointer-events: all;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+    transition: background 0.1s;
+  }
+
+  .touch-btn:active { background: rgba(100,220,255,0.25); }
+
+  /* ── Difficulty badge ── */
+  #diffBadge {
+    position: fixed;
+    top: 80px;
+    left: 50%;
+    transform: translateX(-50%);
+    background: rgba(255,200,50,0.15);
+    border: 1px solid rgba(255,200,50,0.4);
+    color: #ffc832;
+    font-size: 11px;
+    letter-spacing: 2px;
+    padding: 5px 14px;
+    border-radius: 20px;
+    text-shadow: 0 0 8px #ffc832;
+    opacity: 0;
+    transition: opacity 0.4s;
+    pointer-events: none;
+    z-index: 10;
+  }
+
+  #diffBadge.show { opacity: 1; }
+</style>
+</head>
+<body>
+
+<!-- Game Canvas -->
+<canvas id="gameCanvas"></canvas>
+
+<!-- HUD -->
+<div id="hud">
+  <div class="hud-box">
+    <div class="hud-label">Score</div>
+    <div class="hud-value" id="hudScore">0</div>
+  </div>
+  <div class="hud-box">
+    <div class="hud-label">Time</div>
+    <div class="hud-value" id="hudTime">0s</div>
+  </div>
+  <div class="hud-box">
+    <div class="hud-label">Level</div>
+    <div class="hud-value" id="hudLevel">1</div>
+  </div>
+</div>
+
+<!-- Difficulty badge -->
+<div id="diffBadge">LEVEL UP!</div>
+
+<!-- Game Over Screen -->
+<div id="gameOver">
+  <div class="go-title">GAME OVER</div>
+  <div class="go-subtitle">YOUR SHIP WAS DESTROYED</div>
+  <div class="go-stats">
+    <div class="go-stat">
+      <div class="go-stat-label">Final Score</div>
+      <div class="go-stat-value" id="finalScore">0</div>
+    </div>
+    <div class="go-stat">
+      <div class="go-stat-label">Survived</div>
+      <div class="go-stat-value" id="finalTime">0s</div>
+    </div>
+    <div class="go-stat">
+      <div class="go-stat-label">Max Level</div>
+      <div class="go-stat-value" id="finalLevel">1</div>
+    </div>
+  </div>
+  <button id="btnRestart">Play Again</button>
+</div>
+
+<!-- Start Screen -->
+<div id="startScreen">
+  <div class="start-title">METEOR ESCAPE</div>
+  <div class="start-sub">DODGE THE INCOMING METEORS</div>
+  <div class="controls-grid">
+    <div><span class="ctrl-key">←</span><span class="ctrl-key">→</span> or <span class="ctrl-key">A</span><span class="ctrl-key">D</span> Move</div>
+    <div>Touch buttons on mobile</div>
+  </div>
+  <button id="btnStart">Launch Mission</button>
+</div>
+
+<!-- Mobile Touch Controls -->
+<div id="touchControls">
+  <div class="touch-btn" id="btnLeft">◀</div>
+  <div class="touch-btn" id="btnRight">▶</div>
+</div>
+
+<script>
+// ═══════════════════════════════════════════════════════
+//  METEOR ESCAPE — Main Game Logic
+// ═══════════════════════════════════════════════════════
+
+const canvas = document.getElementById('gameCanvas');
+const ctx    = canvas.getContext('2d');
+
+// ── UI elements ──
+const hudScore   = document.getElementById('hudScore');
+const hudTime    = document.getElementById('hudTime');
+const hudLevel   = document.getElementById('hudLevel');
+const finalScore = document.getElementById('finalScore');
+const finalTime  = document.getElementById('finalTime');
+const finalLevel = document.getElementById('finalLevel');
+const gameOverEl = document.getElementById('gameOver');
+const startEl    = document.getElementById('startScreen');
+const diffBadge  = document.getElementById('diffBadge');
+
+// ── Audio context (created lazily on first interaction) ──
+let audioCtx = null;
+function getAudio() {
+  if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  return audioCtx;
+}
+
+/** Play a synthesized sound effect */
+function playSound(type) {
+  try {
+    const ac  = getAudio();
+    const osc = ac.createOscillator();
+    const gain = ac.createGain();
+    osc.connect(gain);
+    gain.connect(ac.destination);
+
+    if (type === 'explosion') {
+      // Low rumble + noise burst
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(80, ac.currentTime);
+      osc.frequency.exponentialRampToValueAtTime(20, ac.currentTime + 0.4);
+      gain.gain.setValueAtTime(0.4, ac.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, ac.currentTime + 0.5);
+      osc.start(); osc.stop(ac.currentTime + 0.5);
+    } else if (type === 'thrust') {
+      // Subtle engine hum on move
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(200, ac.currentTime);
+      osc.frequency.exponentialRampToValueAtTime(100, ac.currentTime + 0.08);
+      gain.gain.setValueAtTime(0.05, ac.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, ac.currentTime + 0.08);
+      osc.start(); osc.stop(ac.currentTime + 0.08);
+    } else if (type === 'levelup') {
+      // Ascending chime
+      const freqs = [330, 440, 550, 660];
+      freqs.forEach((f, i) => {
+        const o2 = ac.createOscillator();
+        const g2 = ac.createGain();
+        o2.connect(g2); g2.connect(ac.destination);
+        o2.type = 'sine';
+        o2.frequency.value = f;
+        g2.gain.setValueAtTime(0, ac.currentTime + i * 0.08);
+        g2.gain.linearRampToValueAtTime(0.15, ac.currentTime + i * 0.08 + 0.04);
+        g2.gain.exponentialRampToValueAtTime(0.001, ac.currentTime + i * 0.08 + 0.15);
+        o2.start(ac.currentTime + i * 0.08);
+        o2.stop(ac.currentTime + i * 0.08 + 0.2);
+      });
+    }
+  } catch(e) { /* Audio unavailable — silent fallback */ }
+}
+
+// ── Canvas sizing ──
+function resize() {
+  canvas.width  = window.innerWidth;
+  canvas.height = window.innerHeight;
+}
+window.addEventListener('resize', () => { resize(); generateStars(); });
+resize();
+
+// ═══════════════════════════════
+//  STARS (animated background)
+// ═══════════════════════════════
+const stars = [];
+function generateStars() {
+  stars.length = 0;
+  const count = Math.floor((canvas.width * canvas.height) / 4000);
+  for (let i = 0; i < count; i++) {
+    stars.push({
+      x:     Math.random() * canvas.width,
+      y:     Math.random() * canvas.height,
+      r:     Math.random() * 1.5 + 0.3,
+      speed: Math.random() * 0.4 + 0.05,
+      alpha: Math.random() * 0.7 + 0.3,
+    });
+  }
+}
+generateStars();
+
+function updateStars() {
+  for (const s of stars) {
+    s.y += s.speed;
+    if (s.y > canvas.height) {
+      s.y = 0;
+      s.x = Math.random() * canvas.width;
+    }
+  }
+}
+
+function drawStars() {
+  for (const s of stars) {
+    ctx.beginPath();
+    ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+    ctx.fillStyle = `rgba(255,255,255,${s.alpha})`;
+    ctx.fill();
+  }
+}
+
+// ═══════════════════════════════
+//  GAME STATE
+// ═══════════════════════════════
+let score, survivalTime, level, gameRunning, gameOver;
+let lastTime, lastMeteorSpawn, lastLevelUp, lastThrustSound;
+let meteors, particles;
+
+// Player object
+const player = {
+  x: 0, y: 0,
+  w: 44, h: 54,
+  speed: 6,
+  vx: 0,          // velocity x (for smooth movement)
+  thrustFlame: 0, // frame counter for engine animation
+};
+
+// Input state
+const keys = { left: false, right: false };
+
+// Touch input state
+let touchLeft = false, touchRight = false;
+
+function initGame() {
+  score         = 0;
+  survivalTime  = 0;
+  level         = 1;
+  gameRunning   = false;
+  gameOver      = false;
+  lastTime      = null;
+  lastMeteorSpawn = 0;
+  lastLevelUp     = 0;
+  lastThrustSound = 0;
+  meteors    = [];
+  particles  = [];
+
+  player.x = canvas.width  / 2;
+  player.y = canvas.height - 80;
+  player.vx = 0;
+  player.thrustFlame = 0;
+}
+
+// ═══════════════════════════════
+//  METEORS
+// ═══════════════════════════════
+
+/** Meteor spawn interval in ms based on current level */
+function spawnInterval() {
+  return Math.max(300, 1400 - (level - 1) * 110);
+}
+
+/** Meteor base speed based on level */
+function meteorSpeed() {
+  return (2.5 + (level - 1) * 0.55) * (canvas.height / 700);
+}
+
+function spawnMeteor() {
+  const r     = Math.random() * 22 + 14;       // radius 14–36
+  const speed = meteorSpeed() * (0.75 + Math.random() * 0.5);
+  const drift = (Math.random() - 0.5) * 1.2;   // slight horizontal drift
+  meteors.push({
+    x:     Math.random() * (canvas.width - r * 2) + r,
+    y:     -r,
+    r,
+    speed,
+    drift,
+    rot:   0,
+    rotSpeed: (Math.random() - 0.5) * 0.08,
+    hue:   Math.floor(Math.random() * 30 + 10), // orange-red hue
+  });
+}
+
+function drawMeteor(m) {
+  ctx.save();
+  ctx.translate(m.x, m.y);
+  ctx.rotate(m.rot);
+
+  // Glow halo
+  const grd = ctx.createRadialGradient(0, 0, m.r * 0.3, 0, 0, m.r * 1.8);
+  grd.addColorStop(0, `hsla(${m.hue},100%,70%,0.25)`);
+  grd.addColorStop(1, 'transparent');
+  ctx.beginPath();
+  ctx.arc(0, 0, m.r * 1.8, 0, Math.PI * 2);
+  ctx.fillStyle = grd;
+  ctx.fill();
+
+  // Rock body — slightly irregular polygon
+  ctx.beginPath();
+  const sides = 8;
+  for (let i = 0; i < sides; i++) {
+    const angle = (i / sides) * Math.PI * 2;
+    const jitter = 0.75 + (Math.sin(i * 7.3 + m.hue) * 0.25);
+    const rx = Math.cos(angle) * m.r * jitter;
+    const ry = Math.sin(angle) * m.r * jitter;
+    i === 0 ? ctx.moveTo(rx, ry) : ctx.lineTo(rx, ry);
+  }
+  ctx.closePath();
+
+  // Surface gradient
+  const sg = ctx.createRadialGradient(-m.r * 0.3, -m.r * 0.3, 0, 0, 0, m.r);
+  sg.addColorStop(0, `hsl(${m.hue},80%,65%)`);
+  sg.addColorStop(0.5, `hsl(${m.hue},70%,40%)`);
+  sg.addColorStop(1, `hsl(${m.hue},50%,20%)`);
+  ctx.fillStyle = sg;
+  ctx.fill();
+  ctx.strokeStyle = `hsl(${m.hue},90%,75%)`;
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+
+  ctx.restore();
+}
+
+// ═══════════════════════════════
+//  PARTICLES (explosion + trail)
+// ═══════════════════════════════
+function spawnExplosion(x, y, count, hue) {
+  for (let i = 0; i < count; i++) {
+    const angle = Math.random() * Math.PI * 2;
+    const speed = Math.random() * 5 + 1;
+    particles.push({
+      x, y,
+      vx: Math.cos(angle) * speed,
+      vy: Math.sin(angle) * speed - Math.random() * 2,
+      life: 1,
+      decay: Math.random() * 0.03 + 0.015,
+      r:    Math.random() * 4 + 1,
+      hue:  hue + (Math.random() - 0.5) * 30,
+      type: 'debris',
+    });
+  }
+}
+
+function spawnThrustParticle() {
+  // Engine exhaust from bottom of ship
+  particles.push({
+    x: player.x + (Math.random() - 0.5) * 12,
+    y: player.y + player.h / 2,
+    vx: (Math.random() - 0.5) * 1.5,
+    vy: Math.random() * 3 + 1,
+    life: 1,
+    decay: 0.07,
+    r:    Math.random() * 3 + 1,
+    hue:  Math.random() > 0.5 ? 200 : 180, // cyan
+    type: 'thrust',
+  });
+}
+
+function updateParticles() {
+  for (let i = particles.length - 1; i >= 0; i--) {
+    const p = particles[i];
+    p.x += p.vx;
+    p.y += p.vy;
+    p.life -= p.decay;
+    if (p.type === 'debris') p.vy += 0.12; // gravity
+    if (p.life <= 0) particles.splice(i, 1);
+  }
+}
+
+function drawParticles() {
+  for (const p of particles) {
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, p.r * p.life, 0, Math.PI * 2);
+    if (p.type === 'debris') {
+      ctx.fillStyle = `hsla(${p.hue},100%,65%,${p.life})`;
+    } else {
+      ctx.fillStyle = `hsla(${p.hue},100%,75%,${p.life * 0.7})`;
+    }
+    ctx.fill();
+  }
+}
+
+// ═══════════════════════════════
+//  SPACESHIP DRAWING
+// ═══════════════════════════════
+function drawPlayer() {
+  const { x, y, w, h } = player;
+  ctx.save();
+  ctx.translate(x, y);
+
+  // Engine glow
+  const egrd = ctx.createRadialGradient(0, h * 0.3, 0, 0, h * 0.3, w * 0.8);
+  egrd.addColorStop(0, 'rgba(100,220,255,0.35)');
+  egrd.addColorStop(1, 'transparent');
+  ctx.beginPath();
+  ctx.arc(0, h * 0.3, w * 0.8, 0, Math.PI * 2);
+  ctx.fillStyle = egrd;
+  ctx.fill();
+
+  // Ship body
+  ctx.beginPath();
+  ctx.moveTo(0, -h / 2);           // nose
+  ctx.lineTo(w / 2, h * 0.35);     // right wing tip
+  ctx.lineTo(w * 0.25, h * 0.2);   // right wing inner
+  ctx.lineTo(w * 0.15, h / 2);     // right tail
+  ctx.lineTo(-w * 0.15, h / 2);    // left tail
+  ctx.lineTo(-w * 0.25, h * 0.2);  // left wing inner
+  ctx.lineTo(-w / 2, h * 0.35);    // left wing tip
+  ctx.closePath();
+
+  const bodyGrd = ctx.createLinearGradient(-w / 2, -h / 2, w / 2, h / 2);
+  bodyGrd.addColorStop(0, '#b0e8ff');
+  bodyGrd.addColorStop(0.4, '#5ab8d8');
+  bodyGrd.addColorStop(1, '#1a6080');
+  ctx.fillStyle = bodyGrd;
+  ctx.fill();
+  ctx.strokeStyle = '#64dcff';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  // Cockpit window
+  ctx.beginPath();
+  ctx.ellipse(0, -h * 0.12, w * 0.12, h * 0.14, 0, 0, Math.PI * 2);
+  const cGrd = ctx.createRadialGradient(-w * 0.03, -h * 0.15, 0, 0, -h * 0.12, w * 0.12);
+  cGrd.addColorStop(0, 'rgba(255,255,255,0.9)');
+  cGrd.addColorStop(0.5, 'rgba(100,220,255,0.6)');
+  cGrd.addColorStop(1, 'rgba(0,80,120,0.8)');
+  ctx.fillStyle = cGrd;
+  ctx.fill();
+
+  // Wing accent lines
+  ctx.strokeStyle = 'rgba(100,220,255,0.5)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(0, -h * 0.3); ctx.lineTo(w * 0.3, h * 0.25);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(0, -h * 0.3); ctx.lineTo(-w * 0.3, h * 0.25);
+  ctx.stroke();
+
+  // Animated engine flame
+  const flameH = (0.35 + Math.sin(player.thrustFlame * 0.3) * 0.12) * h;
+  const flameGrd = ctx.createLinearGradient(0, h * 0.4, 0, h * 0.4 + flameH);
+  flameGrd.addColorStop(0, 'rgba(255,255,255,0.95)');
+  flameGrd.addColorStop(0.3, 'rgba(100,220,255,0.8)');
+  flameGrd.addColorStop(0.7, 'rgba(60,140,255,0.4)');
+  flameGrd.addColorStop(1, 'transparent');
+
+  ctx.beginPath();
+  ctx.moveTo(-w * 0.12, h * 0.42);
+  ctx.quadraticCurveTo(0, h * 0.4 + flameH, w * 0.12, h * 0.42);
+  ctx.fillStyle = flameGrd;
+  ctx.fill();
+
+  ctx.restore();
+}
+
+// ═══════════════════════════════
+//  COLLISION DETECTION
+// ═══════════════════════════════
+/** Checks if point (px,py) is inside player bounding triangle */
+function circleHitsShip(mx, my, mr) {
+  // Use ellipse approximation for ship hitbox
+  const dx = mx - player.x;
+  const dy = my - player.y;
+  const hw = player.w * 0.35;
+  const hh = player.h * 0.42;
+  return (dx * dx) / (hw * hw) + (dy * dy) / (hh * hh) < 1;
+}
+
+// ═══════════════════════════════
+//  MAIN GAME LOOP
+// ═══════════════════════════════
+function gameLoop(timestamp) {
+  if (!gameRunning) return;
+
+  // Delta time in seconds (capped to avoid spiral of death on tab switch)
+  if (!lastTime) lastTime = timestamp;
+  const dt = Math.min((timestamp - lastTime) / 1000, 0.05);
+  lastTime = timestamp;
+
+  survivalTime += dt;
+  score += dt * 10 * level; // score grows with time × level multiplier
+
+  // ── Level Up every 10 seconds ──
+  const newLevel = Math.floor(survivalTime / 10) + 1;
+  if (newLevel > level) {
+    level = newLevel;
+    playSound('levelup');
+    showDiffBadge();
+  }
+
+  // ── Spawn meteors ──
+  if (timestamp - lastMeteorSpawn > spawnInterval()) {
+    spawnMeteor();
+    lastMeteorSpawn = timestamp;
+  }
+
+  // ── Player movement (smooth with acceleration) ──
+  const moving = keys.left || keys.right || touchLeft || touchRight;
+  const targetVx = (keys.right || touchRight ? 1 : 0) - (keys.left || touchLeft ? 1 : 0);
+  player.vx += (targetVx * player.speed - player.vx) * 0.22; // lerp
+  player.x  += player.vx;
+
+  // Clamp to canvas
+  const hw = player.w / 2;
+  player.x = Math.max(hw, Math.min(canvas.width - hw, player.x));
+
+  // Animate thrust flame
+  player.thrustFlame++;
+
+  // Emit thrust particles while moving
+  if (Math.abs(player.vx) > 0.5) {
+    spawnThrustParticle();
+    if (timestamp - lastThrustSound > 200) {
+      playSound('thrust');
+      lastThrustSound = timestamp;
+    }
+  }
+
+  // ── Update & check meteors ──
+  for (let i = meteors.length - 1; i >= 0; i--) {
+    const m = meteors[i];
+    m.y   += m.speed;
+    m.x   += m.drift;
+    m.rot += m.rotSpeed;
+
+    // Off-screen — remove
+    if (m.y - m.r > canvas.height) {
+      meteors.splice(i, 1);
+      continue;
+    }
+
+    // Collision check
+    if (circleHitsShip(m.x, m.y, m.r)) {
+      // Big explosion
+      spawnExplosion(player.x, player.y, 60, 200);
+      spawnExplosion(m.x, m.y, 30, m.hue);
+      playSound('explosion');
+      endGame();
+      return;
+    }
+  }
+
+  updateParticles();
+
+  // ── Draw ──
+  // Space background
+  ctx.fillStyle = '#000008';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  updateStars();
+  drawStars();
+
+  // Subtle nebula effect in background
+  drawNebula();
+
+  drawParticles();
+
+  for (const m of meteors) drawMeteor(m);
+
+  if (!gameOver) drawPlayer();
+
+  // Update HUD
+  hudScore.textContent = Math.floor(score).toLocaleString();
+  hudTime.textContent  = Math.floor(survivalTime) + 's';
+  hudLevel.textContent = level;
+
+  requestAnimationFrame(gameLoop);
+}
+
+// ── Subtle nebula clouds in background ──
+let nebulaOffset = 0;
+function drawNebula() {
+  nebulaOffset += 0.001;
+  const cx = canvas.width * 0.5;
+  const cy = canvas.height * 0.35;
+  const r  = canvas.height * 0.6;
+  const grd = ctx.createRadialGradient(cx, cy, 0, cx, cy, r);
+  const hue = (nebulaOffset * 30) % 360;
+  grd.addColorStop(0, `hsla(${hue},60%,30%,0.04)`);
+  grd.addColorStop(0.5, `hsla(${hue + 40},50%,20%,0.025)`);
+  grd.addColorStop(1, 'transparent');
+  ctx.fillStyle = grd;
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+}
+
+// ═══════════════════════════════
+//  GAME FLOW
+// ═══════════════════════════════
+function startGame() {
+  initGame();
+  startEl.classList.add('hidden');
+  gameOverEl.classList.remove('visible');
+  gameRunning = true;
+  requestAnimationFrame(gameLoop);
+}
+
+function endGame() {
+  gameRunning = false;
+  gameOver    = true;
+
+  finalScore.textContent = Math.floor(score).toLocaleString();
+  finalTime.textContent  = Math.floor(survivalTime) + 's';
+  finalLevel.textContent = level;
+
+  gameOverEl.classList.add('visible');
+
+  // Continue drawing particles for a moment after death
+  const drawDeath = () => {
+    updateParticles();
+    ctx.fillStyle = '#000008';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    updateStars(); drawStars(); drawNebula();
+    drawParticles();
+    if (particles.length > 0) requestAnimationFrame(drawDeath);
+  };
+  requestAnimationFrame(drawDeath);
+}
+
+/** Flash "LEVEL UP" badge briefly */
+let diffTimeout;
+function showDiffBadge() {
+  diffBadge.textContent = `LEVEL ${level}`;
+  diffBadge.classList.add('show');
+  clearTimeout(diffTimeout);
+  diffTimeout = setTimeout(() => diffBadge.classList.remove('show'), 1800);
+}
+
+// ═══════════════════════════════
+//  INPUT HANDLERS
+// ═══════════════════════════════
+
+// Keyboard
+document.addEventListener('keydown', e => {
+  if (e.key === 'ArrowLeft'  || e.key === 'a' || e.key === 'A') keys.left  = true;
+  if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') keys.right = true;
+});
+document.addEventListener('keyup', e => {
+  if (e.key === 'ArrowLeft'  || e.key === 'a' || e.key === 'A') keys.left  = false;
+  if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') keys.right = false;
+});
+
+// Touch controls
+const btnLeft  = document.getElementById('btnLeft');
+const btnRight = document.getElementById('btnRight');
+
+btnLeft.addEventListener('touchstart',  e => { e.preventDefault(); touchLeft = true; }, { passive: false });
+btnLeft.addEventListener('touchend',    e => { e.preventDefault(); touchLeft = false; }, { passive: false });
+btnLeft.addEventListener('touchcancel', e => { touchLeft = false; });
+
+btnRight.addEventListener('touchstart',  e => { e.preventDefault(); touchRight = true; }, { passive: false });
+btnRight.addEventListener('touchend',    e => { e.preventDefault(); touchRight = false; }, { passive: false });
+btnRight.addEventListener('touchcancel', e => { touchRight = false; });
+
+// Also support mouse hold on touch buttons (for desktop testing)
+btnLeft.addEventListener('mousedown',  () => touchLeft = true);
+btnLeft.addEventListener('mouseup',    () => touchLeft = false);
+btnRight.addEventListener('mousedown', () => touchRight = true);
+btnRight.addEventListener('mouseup',   () => touchRight = false);
+
+// Swipe / drag on canvas for mobile
+let touchStartX = null;
+canvas.addEventListener('touchstart', e => {
+  touchStartX = e.touches[0].clientX;
+}, { passive: true });
+canvas.addEventListener('touchmove', e => {
+  if (touchStartX === null) return;
+  const dx = e.touches[0].clientX - touchStartX;
+  player.x = Math.max(player.w / 2, Math.min(canvas.width - player.w / 2, player.x + dx * 1.5));
+  touchStartX = e.touches[0].clientX;
+}, { passive: true });
+canvas.addEventListener('touchend', () => { touchStartX = null; });
+
+// Buttons
+document.getElementById('btnStart').addEventListener('click', startGame);
+document.getElementById('btnRestart').addEventListener('click', startGame);
+
+// ── Kick off the background star animation on the start screen ──
+(function idleLoop(ts) {
+  if (gameRunning) return;
+  ctx.fillStyle = '#000008';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  updateStars();
+  drawStars();
+  drawNebula();
+  requestAnimationFrame(idleLoop);
+})();
+
+initGame();
+</script>
+</body>
+</html>
